@@ -18,6 +18,8 @@ export function AuthPanel() {
   const registering = mode === "register";
   const requesting = mode === "forgot" || mode === "resend";
   const [options, setOptions] = useState<{ inviteOnly: boolean; emailVerification: boolean } | null>(null);
+  const [optionsFailed, setOptionsFailed] = useState(false);
+  const [optionsAttempt, setOptionsAttempt] = useState(0);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -29,7 +31,14 @@ export function AuthPanel() {
   const search = useSearchParams();
   const next = safeRedirect(search.get("next"));
   const invitation = search.get("invitation") ?? next.match(/^\/invite\/([A-Za-z0-9_-]{43})$/)?.[1];
-  useEffect(() => { let active = true; api<{ inviteOnly: boolean; emailVerification: boolean }>("/auth/options").then(value => { if (active) setOptions(value); }).catch(() => { if (active) setError("Account options could not be loaded. Reload before creating an account."); }); return () => { active = false; }; }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]);
+    api<{ inviteOnly: boolean; emailVerification: boolean }>("/auth/options", { signal })
+      .then(value => { if (!controller.signal.aborted) setOptions(value); })
+      .catch(() => { if (!controller.signal.aborted) setOptionsFailed(true); });
+    return () => controller.abort();
+  }, [optionsAttempt]);
   useEffect(() => { if (!loading && user) router.replace(next); }, [loading, user, router, next]);
 
   useEffect(() => {
@@ -78,7 +87,15 @@ export function AuthPanel() {
         <form className="stack-form" onSubmit={submit}>
           {registering && <label>Your name<input name="name" autoComplete="name" maxLength={120} required /></label>}
           <label>Email address<input name="email" type="email" autoComplete="email" maxLength={254} required /></label>
-          {!requesting && !(registering && options?.emailVerification) && <div className="password-field"><label htmlFor="password">Password</label><div className="password-input"><input id="password" name="password" type={showPassword ? "text" : "password"} aria-describedby={registering ? "password-hint" : undefined} autoComplete={registering ? "new-password" : "current-password"} minLength={registering ? 12 : 1} maxLength={128} required /><button type="button" className="icon-button" aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword} onClick={() => setShowPassword(current => !current)}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></div>{registering && <span id="password-hint" className="field-hint">At least 12 characters.</span>}</div>}
+          {!requesting && (!registering || options?.emailVerification === false) && <div className="password-field"><label htmlFor="password">Password</label><div className="password-input"><input id="password" name="password" type={showPassword ? "text" : "password"} aria-describedby={registering ? "password-hint" : undefined} autoComplete={registering ? "new-password" : "current-password"} minLength={registering ? 12 : 1} maxLength={128} required /><button type="button" className="icon-button" aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword} onClick={() => setShowPassword(current => !current)}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></div>{registering && <span id="password-hint" className="field-hint">At least 12 characters.</span>}</div>}
+          {registering && optionsFailed && <div>
+            <ErrorNotice message="Signup settings are temporarily unavailable." />
+            <button type="button" className="text-button" onClick={() => {
+              setOptionsFailed(false);
+              setOptionsAttempt(attempt => attempt + 1);
+            }}>Retry signup settings</button>
+          </div>}
+          {registering && !options && !optionsFailed && <p className="field-hint" role="status">Loading signup settings…</p>}
           <ErrorNotice message={error} />
           {notice && <p className="account-notice" role="status">{notice}{next.startsWith("/invite/") && " After verification, reopen your workspace invitation."}</p>}
           <button className="button primary full-width liquid-button" disabled={busy || (registering && !options)}><span>{busy ? "Please wait…" : requesting ? "Email a link" : registering ? options?.emailVerification ? "Verify and create account" : "Create account" : "Sign in"}</span><ArrowUpRight size={17} /></button>
